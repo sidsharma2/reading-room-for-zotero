@@ -497,6 +497,13 @@ def is_read_only(event: dict[str, Any], vault: str) -> bool:
 def run_pre_tool(root: Path) -> int:
     event = json.loads(sys.stdin.read() or "{}")
     settings = json.loads((root / CONFIG_NAME).read_text(encoding="utf-8"))
+    if settings.get("approvals"):  # written by `setup --auto-read`, see approvals.py
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves this folder off the path
+        import approvals
+        answer = approvals.run(root, event, settings)
+        if answer:
+            print(json.dumps(answer))
+        return 0
     if is_read_only(event, str(settings.get("vault") or "")):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "Read-only: wiki, paper text, attached file or library lookup"}}))
     return 0

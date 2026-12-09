@@ -193,7 +193,7 @@ def test_both_folders_get_the_source_hook_and_only_local_stays_offline(home: Pat
     assert "related_sources.py" in cloud_hook and "--hook" in cloud_hook and "--offline" not in cloud_hook
     assert local_hook.endswith("--offline")
     assert "--pre-tool" in cloud["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    assert "Bash" in cloud["hooks"]["PreToolUse"][0]["matcher"] and "permissions" not in cloud
+    assert "Bash" in cloud["hooks"]["PreToolUse"][0]["matcher"] and cloud["permissions"] == {"deny": ["PowerShell"]}
     assert "wiki-copy" in (root / "chat" / "CLAUDE.md").read_text(encoding="utf-8")
     for folder in ("chat", "chat-local"):  # every agent is told where attached files are
         for guide in (kit.ATTACH_GUIDE, kit.FOLDER_GUIDE):
@@ -217,6 +217,40 @@ def test_auto_approval_is_off_unless_asked_for(home: Path) -> None:
     for name in ("chat", "chat-local"):
         settings = json.loads((root / name / ".claude" / "settings.json").read_text(encoding="utf-8"))
         assert list(settings["hooks"]) == ["UserPromptSubmit"] and "allow" not in settings.get("permissions", {})
+
+
+def test_setup_records_what_runs_with_no_card(home: Path) -> None:
+    root = home / "ReadingRoom"
+    args = setup_args(root)
+    args.auto_read, args.auto_add, args.read_root = True, True, [str(home / "Research")]
+    kit.setup(args)
+    config = json.loads((root / kit.CONFIG_NAME).read_text(encoding="utf-8"))
+    assert config["approvals"] == {"read": True, "add": True, "read_roots": [str((home / "Research").resolve())], "web_sites": []}
+    cloud = json.loads((root / "chat" / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert {"WebSearch", "WebFetch", "Bash"} <= set(cloud["hooks"]["PreToolUse"][0]["matcher"].split("|"))
+    assert kit.LIBRARY_GUIDE in (root / "chat" / "CLAUDE.md").read_text(encoding="utf-8")
+    assert kit.LIBRARY_GUIDE not in (root / "chat-local" / "CLAUDE.md").read_text(encoding="utf-8")  # a small model gets the short guide
+    kit.setup(setup_args(root))
+    assert "approvals" not in json.loads((root / kit.CONFIG_NAME).read_text(encoding="utf-8"))
+
+
+def test_the_approvals_command_switches_without_setup(home: Path, capsys: pytest.CaptureFixture) -> None:
+    root = home / "ReadingRoom"
+    kit.setup(setup_args(root))
+    change = lambda **given: kit.set_approvals(argparse.Namespace(**{"root": str(root), "read": False, "add": False, "read_root": None, "off": False, **given}))
+    settings = lambda: json.loads((root / "chat" / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    config = lambda: json.loads((root / kit.CONFIG_NAME).read_text(encoding="utf-8"))
+    change(read=True, read_root=[str(home / "Research")])
+    assert config()["approvals"]["read"] and not config()["approvals"]["add"]
+    assert set(settings()["hooks"]) == {"UserPromptSubmit", "PreToolUse"} and settings()["permissions"] == {"deny": ["PowerShell"]}
+    change(read=True, add=True)
+    assert settings()["permissions"] == {"deny": ["PowerShell"]}, "not added twice"
+    assert config()["approvals"]["add"] and config()["approvals"]["read_roots"] == [str((home / "Research").resolve())], "folders are kept"
+    assert "adding papers" in capsys.readouterr().out
+    change(off=True)
+    assert "approvals" not in config() and list(settings()["hooks"]) == ["UserPromptSubmit"] and "permissions" not in settings()
+    with pytest.raises(SystemExit):
+        change()
 
 
 def test_codex_may_reach_zotero_from_the_cloud_folders_only(home: Path) -> None:
@@ -380,7 +414,7 @@ def test_a_plugin_with_the_wrong_hash_is_never_saved(tmp_path: Path, monkeypatch
 
 def test_the_pinned_plugins_are_the_audited_releases() -> None:
     assert {name: url.split("/download/")[1] for name, (url, _) in kit.THIRD_PARTY.items()} == {
-        "zotero-agent.xpi": "v0.17.3/zotero-agent.xpi", "zotero-annotation-markdown.xpi": "v0.16.4/zotero-annotation-markdown.xpi"}
+        "zotero-agent.xpi": "v0.17.5/zotero-agent.xpi", "zotero-annotation-markdown.xpi": "v0.16.4/zotero-annotation-markdown.xpi"}
 
 
 def test_the_papers_only_job_runs_the_swap_every_thirty_minutes(tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ I use it on Windows 11 with Zotero 10.0.8. The tests also run on macOS for every
 ## Features
 
 - Chat beside the PDF. Select text or crop a figure, ask, and the answer comes back with rendered equations. Before each question, a hook finds the papers in your library, and the wiki pages if you keep a wiki, that match the question best, and hands the list to the agent.
+- Ask the chat to find papers on a topic, to list the references in a draft that you do not have, or to file papers into a new collection. It checks your library first, then OpenAlex and Crossref, and marks each paper as in your library or new.
 - Pictures and documents in the chat. Drag them onto the panel, paste them, or use the paperclip. The agent reads a PDF, Word or PowerPoint file from a plain-text copy, and the file does not have to be in your library.
 - An equation editor with a symbol keyboard and a LaTeX box that stay in step. It inserts `$...$` into an annotation comment or the chat box.
 - Markdown and LaTeX in annotation comments, and Save notes, which puts the paper's annotations and your questions and answers into a Zotero note.
@@ -33,7 +34,7 @@ I use it on Windows 11 with Zotero 10.0.8. The tests also run on macOS for every
 
 | Part | What it does | Where it comes from |
 |---|---|---|
-| Zotero Agent 0.17.3 | The chat panel to the right of the PDF. Each question goes to Claude Code or Codex with the paper's title, page, selected text and any figure you crop. | `54yyyu/zotero-mcp`, downloaded by `plugins` and hash checked |
+| Zotero Agent 0.17.5 | The chat panel to the right of the PDF. Each question goes to Claude Code or Codex with the paper's title, page, selected text and any figure you crop. | `54yyyu/zotero-mcp`, downloaded by `plugins` and hash checked |
 | Annotation Markdown 0.16.4 | Shows annotation comments as Markdown with rendered LaTeX, and turns todo lines into tags. | `qrkks/zotero-annotation-markdown`, downloaded the same way |
 | Reading Room Tools 0.5.0 | The equation editor, attached pictures and documents, the Save notes button, the connections web, the library plan, merge, tag and item-change steps, and wiki links that open in Obsidian. | `plugin/` in this repository |
 | `related_sources.py` | Before each question, finds the papers and wiki pages that match it best and hands them to the agent. The answer ends with "Related in your library". | This repository |
@@ -74,7 +75,7 @@ You need Homebrew, and about 15 minutes.
 3. Install `zotero-cli`, which the agent uses to read your library:
 
    ```bash
-   uv tool install zotero-mcp-server==0.17.3
+   uv tool install zotero-mcp-server==0.17.5
    ```
 
 4. Get this repository:
@@ -106,7 +107,7 @@ You need Homebrew, and about 15 minutes.
    - `--vault <wiki folder>` adds pages from a folder of Markdown notes, such as an Obsidian vault with a `wiki` folder, to the source list. Without it, the list still comes from your library and the connections web.
    - `--capture-remote <private git URL>` pushes records to a private repository. With none, they stay in `~/ReadingRoom/capture`.
    - `--papers-folder <shared folder>` turns on the PDF swap. See [PDFs on every machine](#pdfs-on-every-machine).
-   - `--auto-read` lets read-only steps run with no approval card. See [Approvals](#approvals).
+   - `--auto-read` lets reading and look-up steps run with no approval card, and `--auto-add` also lets adds run. See [Approvals](#approvals).
 
 9. In Zotero settings, open Annotation Markdown. Turn on "Automatically add tags from todo directives" and turn off "Automatically preview image links".
 10. Open a PDF and send one question while online. The first chat downloads the panel's agent bridge, and it cannot do that offline.
@@ -153,7 +154,7 @@ Some things are different on a Mac:
 3. Install `zotero-cli`:
 
    ```powershell
-   uv tool install zotero-mcp-server==0.17.3
+   uv tool install zotero-mcp-server==0.17.5
    ```
 
 4. Clone this repository and go into it:
@@ -249,12 +250,25 @@ On a machine with no Claude sign-in, the panel will not send, even in `chat-loca
 
 ### Approvals
 
-Each step the agent takes asks for your OK, and one question took about ten approvals. You can pick "Yes, during this session" on a card. Or run `setup --auto-read`, and a hook approves only these:
-- reading the wiki, the paper's extracted text and the files you attached,
-- read-only `zotero-cli` lookups (`search`, `read`, `outline`, `get`, `annotations list`), but not `annotations list --positions` or `--pdf-extraction`, which can download files,
-- `grep`, `head`, `tail`, `cut`, `wc` and numbered `sed -n` on those files.
+Each step the agent takes asks for your OK, and one question took about ten approvals. You can pick "Yes, during this session" on a card. Or let a hook approve the steps it can check:
 
-Everything else still asks, including any write, any other file, any network command and `zotero-cli config`, which can print settings that hold keys. It lets an agent skip a card, so it is off unless you ask for it. Run `setup` again without `--auto-read` to turn it off.
+```bash
+python3.12 reading_room.py approvals --read --read-root ~/Research
+python3.12 reading_room.py approvals --read --add
+python3.12 reading_room.py approvals --off
+```
+
+`setup --auto-read --auto-add --read-root FOLDER` does the same.
+
+With `--read`, these run with no card:
+- reading files in the chat folder, the wiki, Zotero's storage folder and any `--read-root` folder, but never a folder such as `.ssh`, `.claude` or `.git`, or a file named like a key or a token,
+- read-only `zotero-cli` commands such as `search`, `get`, `read`, `related`, `coverage`, `export` and `duplicates find`, but not `annotations list --positions` or `--pdf-extraction`, which can download files,
+- shell pipelines of `grep`, `sed -n`, `awk`, `head`, `cut`, `sort`, `ls`, `find` and similar programs on those files, `for` loops over item keys, and short `python -I -c` scripts that only reformat what they read from standard input,
+- web searches, and pages on scholarly and standards sites such as OpenAlex, Crossref, doi.org, arXiv, the main publishers, SAE, ASTM and ICAO.
+
+With `--add` as well, adding to the library runs with no card: papers (`add doi`, `add url`, `add file` and the others), a new collection, papers filed into a collection, tags, notes, and an attached file or link. Before the first add of each day the hook copies `zotero.sqlite` into `backups` in the Reading Room folder and keeps the last 14 copies. Each add is listed in `index/approvals.jsonl`.
+
+Everything else still asks: editing a field, removing a paper from a collection, renaming, deleting, merging, writing any file, any other program or website, command substitution such as `$(...)`, and `zotero-cli config`, which can print settings that hold keys. The hook lets an agent skip a card, so it is off until you turn it on.
 
 Use Claude Code or Codex in the panel. Zotero Agent also offers OpenCode and a custom agent, but neither runs Claude Code's hooks, so the source list and this approval hook do not apply to them, and OpenCode runs commands without asking unless its own settings say otherwise.
 
