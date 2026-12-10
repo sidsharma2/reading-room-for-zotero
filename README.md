@@ -376,12 +376,72 @@ It writes `~/ReadingRoom/papers/doi-lookup.csv`, with one action per item:
 
 A search that fails, for example because OpenAlex's free daily allowance is spent, never leads to `trash`. Run it again later to settle the held items. It keeps to Crossref's limit of one request a second, so it takes a few minutes.
 
+**Papers saved twice.** Saving a paper from the browser makes a new item even when the library already has it, so a collection can end up with two of one paper and its `.bib` export with two entries. This lists the copies added in the last 7 days:
+
+```bash
+python3.12 reading_room.py copies
+```
+
+```text
+1 copy of 1 paper among items added in the last 7 days:
+
+Soot formation in a laboratory flame with three test fuels (2019)
+  keep   ABCD1234  key doeSootFormationLaboratory2019  added 2025-03-02  PDFs 0
+  merge  WXYZ5678  key Doe2019_Sootformationlaboratory  added 2026-12-09  PDFs 1  (same DOI)
+```
+
+Two items count as one paper when they share a DOI. Without a DOI on both, they need the same title, the same first author, years at most one apart and the same item type, except that a saved web page of an article counts as a copy of it. A standard or report also needs the same number, because every edition has the same title. The older item is kept, so its citation key stays and drafts that cite it keep working. A saved web page is never the one kept.
+
+`copies --merge` merges each copy into the item marked `keep` with `zotero-cli duplicates merge`. The kept item takes the copy's PDF, collections and tags, and the copy goes to Zotero's trash. It needs Zotero running, takes the same daily backup as the approvals do, and logs each merge to `~/ReadingRoom/index/copies.jsonl`. Before merging, check that no draft cites a copy's key, because only the kept key survives. `--days N` looks further back, and `--all` looks at the whole library. `doctor` counts the copies saved in the last 7 days.
+
 **Applying item changes.** Tools > Apply Item Changes from a List, then pick that CSV. It shows every change first. It puts a DOI only into an empty DOI field of an item type that has one, moves the `trash` items to Zotero's trash, and leaves `hold` items alone. Zotero empties its trash after 30 days unless you change that in its settings.
+
+## Search by meaning (optional)
+
+`zotero-cli search --mode semantic "a question"` finds passages by meaning, so it also finds a paper that uses other words. The chat guide already tells the agent to use it. It needs an index, which `zotero-cli` builds with ChromaDB and the small all-MiniLM-L6-v2 model running on your machine.
+
+1. Add ChromaDB to `zotero-cli`:
+
+   ```bash
+   uv tool install zotero-mcp-server==0.17.5 --with chromadb==1.5.9 --with onnxruntime==1.32.0
+   ```
+
+   Leave out the `[semantic]` extra. It also installs PyTorch and the OpenAI and Gemini clients, which the local model does not need.
+
+2. On Windows, turn off ONNX Runtime's usage reports, then restart Zotero so the chat inherits the setting. ONNX Runtime 1.31 and later send them to Microsoft on Windows unless this is set, according to its privacy notes.
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('ORT_DISABLE_TELEMETRY', '1', 'User')
+   ```
+
+3. Add a `semantic_search` block to `~/.config/zotero-mcp/config.json` and keep the keys already there:
+
+   ```json
+   "semantic_search": {
+     "embedding_model": "default",
+     "persist_directory": "D:/ReadingRoom/semantic-index",
+     "include_fulltext": true,
+     "chunking": {"enabled": true, "chunk_size": 1000, "overlap": 150, "max_chunks_per_item": 150}
+   }
+   ```
+
+   The model reads 256 tokens at a time, about 1,000 characters, so longer passages would be cut. At 150 passages a paper, most papers are indexed to the end. On Windows the index folder's path must be plain ASCII.
+
+4. Build the index, and run it again after adding papers:
+
+   ```bash
+   zotero-cli db update --fulltext
+   ```
+
+The first build downloads the model, about 83 MB, to `~/.cache/chroma`. On a desktop CPU it took about 45 minutes per 100 PDFs. A paper with only a title and abstract takes a fraction of a second. Text comes from the PDFs on the machine, or from Zotero's own full-text index. A paper whose PDF is elsewhere is found by its title and abstract only. The first search after a start takes about 30 seconds while the model loads.
+
+Reference lists are indexed with the rest of each paper, and they match many questions because they are full of titles. The chat guide adds `--filters '{"section": {"$ne": "References"}}'` to keep passages under a References heading out. A list under a heading the parser does not recognise can still appear.
 
 ## What leaves your machine
 
 - Your questions, the selected text, cropped figures, attached pictures, and what the agent reads of papers and attached files go to the model you chose: your Claude or ChatGPT account, or the local model, which keeps them on the machine.
 - The connections web sends OpenAlex the DOI of each paper you open, or its title when it has no DOI. Map my library sends the DOIs of all your papers. While Zotero is open and online, the warm-up sends those of up to 25 library papers every six hours, until it is turned off. `papers.py dois` sends titles to Crossref, OpenAlex and DataCite. None of these needs an account.
+- Search by meaning downloads its model once from `chroma-onnx-models.s3.amazonaws.com`. The index and the searches stay on the machine.
 - Records stay in `~/ReadingRoom/capture` unless you set `--capture-remote`. PDFs go only to the folder you give `--papers-folder`.
 - Nothing is sent to the author of this repository.
 
@@ -422,7 +482,8 @@ Zotero updates Zotero Agent and Annotation Markdown by itself while "Update Plug
 
 | Path | What it is |
 |---|---|
-| `reading_room.py` | `plugins`, `setup`, `doctor`, `sync`, `schedule`, `link-claude`, `zotero` |
+| `reading_room.py` | `plugins`, `setup`, `doctor`, `sync`, `schedule`, `link-claude`, `zotero`, `approvals`, `copies` |
+| `copies.py` | Finds papers saved twice and merges each copy into the older item |
 | `related_sources.py` | The source list hook, and the read-only approval hook |
 | `papers.py` | PDFs on every machine (`status`, `share`, `fetch`, `swap`, `find`), the library report (`tidy`) and missing DOIs (`dois`) |
 | `qa_capture.py` | Records: `capture`, `verify`, `import` |
